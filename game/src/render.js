@@ -4,6 +4,10 @@
 //
 // Every round placard carries the live score ("Ember 1 · 0 Tide") and the round
 // number, so a player can always tell where the match stands at a glance.
+//
+// Shape of the code: all drawing goes through a small `pen` of verbs (disc, box,
+// stroke, text) built on the canvas context, and each fighter is painted part by
+// part — tail, legs, torso, head, arms — by its own function.
 
 import { ARENA, BODY, COLORS, TYPEFACE, ROUNDS_NEEDED } from './config.js';
 
@@ -12,21 +16,33 @@ export const VIEW_FIGHT = 'play';
 export const VIEW_PAUSED = 'paused';
 export const VIEW_OVER = 'over';
 
-function roundRect(ctx, x, y, w, h, r) {
-  const rad = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rad);
-  ctx.arcTo(x + w, y + h, x, y + h, rad);
-  ctx.arcTo(x, y + h, x, y, rad);
-  ctx.arcTo(x, y, x + w, y, rad);
-  ctx.closePath();
-}
-
-function oval(ctx, x, y, rx, ry) {
-  ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fill();
+function makePen(ctx) {
+  function disc(x, y, rx, ry) {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  function box(x, y, w, h, r) {
+    const rad = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + rad, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rad);
+    ctx.arcTo(x + w, y + h, x, y + h, rad);
+    ctx.arcTo(x, y + h, x, y, rad);
+    ctx.arcTo(x, y, x + w, y, rad);
+    ctx.closePath();
+    ctx.fill();
+  }
+  function seg(x1, y1, x2, y2) {
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  function text(str, x, y) {
+    ctx.fillText(str, x, y);
+  }
+  return { disc, box, seg, text };
 }
 
 function blend(hex, target, t) {
@@ -46,6 +62,7 @@ function scoreText(world) {
 
 export function newRenderer(canvas) {
   const ctx = canvas.getContext('2d');
+  const pen = makePen(ctx);
   let sparks = [];
   let jolt = 0;
   let clock = 0;
@@ -69,17 +86,19 @@ export function newRenderer(canvas) {
 
     // Sun with a halo, low over the sea.
     ctx.fillStyle = COLORS.sunHalo;
-    oval(ctx, 640, 470, 150, 150);
+    pen.disc(640, 470, 150, 150);
     ctx.fillStyle = COLORS.sun;
-    oval(ctx, 640, 470, 62, 62);
+    pen.disc(640, 470, 62, 62);
 
     // Drifting clouds.
     ctx.fillStyle = 'rgba(255, 190, 150, 0.16)';
-    for (let i = 0; i < 4; i += 1) {
-      const cx = ((i * 340 + clock * 12) % 1500) - 110;
-      const cy = 90 + i * 42;
-      oval(ctx, cx, cy, 90, 16);
-      oval(ctx, cx + 55, cy + 8, 60, 13);
+    const clouds = [0, 1, 2, 3].map((i) => ({
+      x: ((i * 340 + clock * 12) % 1500) - 110,
+      y: 90 + i * 42,
+    }));
+    for (const c of clouds) {
+      pen.disc(c.x, c.y, 90, 16);
+      pen.disc(c.x + 55, c.y + 8, 60, 13);
     }
 
     // The sea, with slow waves.
@@ -121,35 +140,13 @@ export function newRenderer(canvas) {
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = 'rgba(255, 154, 61, 0.25)';
-      oval(ctx, tx, ARENA.floorY - 78, 34, 30);
+      pen.disc(tx, ARENA.floorY - 78, 34, 30);
     }
   }
 
-  function paintFighter(f) {
+  function paintTail(f, top, tall) {
     const d = f.cast;
     const dir = f.dir;
-    const h = f.mode === 'block' ? BODY.crouchH : BODY.h;
-    const bob = f.mode === 'idle' ? Math.sin(clock * 3 + f.x * 0.01) * 2 : 0;
-    const stepSwing = f.mode === 'walk' ? Math.sin(clock * 12) * 10 : 0;
-    const struck = f.flashT > 0;
-    // A hit lightens the fighter toward white instead of blanking it out, so the
-    // character stays readable in the frame that catches the hit.
-    const coat = struck ? blend(d.coat, '#ffffff', 0.55) : d.coat;
-    const belly = struck ? blend(d.belly, '#ffffff', 0.55) : d.belly;
-    const shade = struck ? blend(d.shade, '#ffffff', 0.55) : d.shade;
-
-    ctx.save();
-    ctx.translate(f.x, f.y);
-    if (f.mode === 'ko') {
-      // Lying flat on the bridge.
-      ctx.translate(0, -14);
-      ctx.rotate(dir * -Math.PI / 2 * 0.92);
-    }
-
-    const top = -h + bob;
-    const tall = h;
-
-    // Tail, behind the body.
     ctx.fillStyle = d.coat;
     ctx.beginPath();
     if (d.id === 'ember') {
@@ -167,26 +164,29 @@ export function newRenderer(canvas) {
     }
     ctx.closePath();
     ctx.fill();
+  }
 
-    // Legs.
+  function paintLegs(f) {
+    const d = f.cast;
+    const spread = f.mode === 'walk' ? Math.sin(clock * 12) * 10 : 0;
     ctx.fillStyle = d.shade;
-    const spread = f.mode === 'walk' ? stepSwing : 0;
     ctx.fillRect(-14 + spread * 0.4, -26, 12, 26);
     ctx.fillRect(4 - spread * 0.4, -26, 12, 26);
+  }
 
-    // Body.
+  function paintTorso(f, top, tall, coat, belly) {
     ctx.fillStyle = coat;
-    roundRect(ctx, -26, top + 18, 52, tall - 44, 16);
-    ctx.fill();
-    // Belly patch.
+    pen.box(-26, top + 18, 52, tall - 44, 16);
     ctx.fillStyle = belly;
-    roundRect(ctx, -16, top + 44, 32, tall - 62, 12);
-    ctx.fill();
+    pen.box(-16, top + 44, 32, tall - 62, 12);
+  }
 
-    // Head.
+  function paintHead(f, top, coat, shade) {
+    const d = f.cast;
+    const dir = f.dir;
     const headY = top + 8;
     ctx.fillStyle = coat;
-    oval(ctx, dir * 6, headY, 24, 22);
+    pen.disc(dir * 6, headY, 24, 22);
     if (d.id === 'ember') {
       // Fox ears.
       ctx.beginPath();
@@ -201,7 +201,7 @@ export function newRenderer(canvas) {
       ctx.lineTo(dir * 6 + 26, headY - 12);
       ctx.closePath();
       ctx.fill();
-      // Ear tips.
+      // Ear tips, in the raw dark tone even while the fighter flashes.
       ctx.fillStyle = d.shade;
       ctx.beginPath();
       ctx.moveTo(dir * 6 - 17, headY - 18);
@@ -219,91 +219,85 @@ export function newRenderer(canvas) {
       ctx.closePath();
       ctx.fill();
     }
-
     // Eye, looking toward the foe.
     ctx.fillStyle = '#ffffff';
-    oval(ctx, dir * 14, headY - 2, 6, 7);
+    pen.disc(dir * 14, headY - 2, 6, 7);
     ctx.fillStyle = '#14101c';
-    oval(ctx, dir * 16, headY - 2, 3, 4);
+    pen.disc(dir * 16, headY - 2, 3, 4);
+    return headY;
+  }
 
-    // Arms, by mode.
+  function paintArms(f, top, coat, belly, shade) {
+    const dir = f.dir;
+    const armY = top + 44;
     ctx.strokeStyle = coat;
     ctx.lineWidth = 11;
     ctx.lineCap = 'round';
-    const armY = top + 44;
+    const reach = (x1, y1, x2, y2) => pen.seg(x1, y1, x2, y2);
     if (f.mode === 'punch') {
-      // Front arm extended.
-      ctx.beginPath();
-      ctx.moveTo(dir * 10, armY);
-      ctx.lineTo(dir * 62, armY - 6);
-      ctx.stroke();
+      // Front arm extended, back arm tucked.
+      reach(dir * 10, armY, dir * 62, armY - 6);
       ctx.fillStyle = belly;
-      oval(ctx, dir * 66, armY - 6, 9, 9);
-      // Back arm tucked.
-      ctx.beginPath();
-      ctx.moveTo(-dir * 8, armY + 4);
-      ctx.lineTo(dir * 6, armY + 16);
-      ctx.stroke();
+      pen.disc(dir * 66, armY - 6, 9, 9);
+      reach(-dir * 8, armY + 4, dir * 6, armY + 16);
     } else if (f.mode === 'kick') {
       // Front leg extended, arms back.
       ctx.strokeStyle = shade;
       ctx.lineWidth = 12;
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, -30);
-      ctx.lineTo(dir * 74, -58);
-      ctx.stroke();
+      reach(dir * 8, -30, dir * 74, -58);
       ctx.fillStyle = belly;
-      oval(ctx, dir * 78, -58, 10, 8);
+      pen.disc(dir * 78, -58, 10, 8);
       ctx.strokeStyle = coat;
       ctx.lineWidth = 11;
-      ctx.beginPath();
-      ctx.moveTo(dir * 10, armY);
-      ctx.lineTo(-dir * 14, armY + 10);
-      ctx.stroke();
+      reach(dir * 10, armY, -dir * 14, armY + 10);
     } else if (f.mode === 'special') {
       // Both arms forward, gathering energy.
-      ctx.beginPath();
-      ctx.moveTo(dir * 10, armY);
-      ctx.lineTo(dir * 44, armY - 14);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(dir * 10, armY + 8);
-      ctx.lineTo(dir * 44, armY + 2);
-      ctx.stroke();
-      ctx.fillStyle = d.aura;
-      oval(ctx, dir * 52, armY - 6, 12 + Math.sin(clock * 14) * 3, 12 + Math.sin(clock * 14) * 3);
+      reach(dir * 10, armY, dir * 44, armY - 14);
+      reach(dir * 10, armY + 8, dir * 44, armY + 2);
+      ctx.fillStyle = f.cast.aura;
+      const pulse = 12 + Math.sin(clock * 14) * 3;
+      pen.disc(dir * 52, armY - 6, pulse, pulse);
     } else if (f.mode === 'block') {
       // Guard up, crouched.
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY);
-      ctx.lineTo(dir * 26, armY - 22);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY + 8);
-      ctx.lineTo(dir * 24, armY - 8);
-      ctx.stroke();
+      reach(dir * 8, armY, dir * 26, armY - 22);
+      reach(dir * 8, armY + 8, dir * 24, armY - 8);
     } else if (f.mode === 'hit') {
       // Recoiling, arms flailing back.
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY);
-      ctx.lineTo(-dir * 22, armY - 18);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY + 8);
-      ctx.lineTo(-dir * 18, armY + 22);
-      ctx.stroke();
+      reach(dir * 8, armY, -dir * 22, armY - 18);
+      reach(dir * 8, armY + 8, -dir * 18, armY + 22);
     } else {
       // Idle / walk guard.
       const swing = f.mode === 'walk' ? Math.sin(clock * 12) * 6 : 0;
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY);
-      ctx.lineTo(dir * 26, armY + 6 + swing);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(dir * 8, armY + 10);
-      ctx.lineTo(dir * 22, armY + 18 - swing);
-      ctx.stroke();
+      reach(dir * 8, armY, dir * 26, armY + 6 + swing);
+      reach(dir * 8, armY + 10, dir * 22, armY + 18 - swing);
     }
+  }
+
+  function paintFighter(f) {
+    const d = f.cast;
+    const dir = f.dir;
+    const h = f.mode === 'block' ? BODY.crouchH : BODY.h;
+    const bob = f.mode === 'idle' ? Math.sin(clock * 3 + f.x * 0.01) * 2 : 0;
+    const struck = f.flashT > 0;
+    // A hit lightens the fighter toward white instead of blanking it out, so the
+    // character stays readable in the frame that catches the hit.
+    const coat = struck ? blend(d.coat, '#ffffff', 0.55) : d.coat;
+    const belly = struck ? blend(d.belly, '#ffffff', 0.55) : d.belly;
+    const shade = struck ? blend(d.shade, '#ffffff', 0.55) : d.shade;
+
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    if (f.mode === 'ko') {
+      // Lying flat on the bridge.
+      ctx.translate(0, -14);
+      ctx.rotate(dir * -Math.PI / 2 * 0.92);
+    }
+    const top = -h + bob;
+    paintTail(f, top, h);
+    paintLegs(f);
+    paintTorso(f, top, h, coat, belly);
+    paintHead(f, top, coat, shade);
+    paintArms(f, top, coat, belly, shade);
     ctx.restore();
   }
 
@@ -314,34 +308,31 @@ export function newRenderer(canvas) {
       for (let i = 1; i <= 3; i += 1) {
         ctx.globalAlpha = 0.22 - i * 0.05;
         ctx.fillStyle = p.color;
-        oval(ctx, p.x - (p.vx > 0 ? i * 22 : -i * 22), p.y, 26 - i * 5, 18 - i * 4);
+        pen.disc(p.x - (p.vx > 0 ? i * 22 : -i * 22), p.y, 26 - i * 5, 18 - i * 4);
       }
       ctx.globalAlpha = 0.3;
       ctx.fillStyle = p.color;
-      oval(ctx, p.x, p.y, 40, 30);
+      pen.disc(p.x, p.y, 40, 30);
       ctx.globalAlpha = 1;
-      oval(ctx, p.x, p.y, 22, 16);
+      pen.disc(p.x, p.y, 22, 16);
       ctx.fillStyle = '#ffffff';
-      oval(ctx, p.x + (p.vx > 0 ? 5 : -5), p.y, 9, 7);
+      pen.disc(p.x + (p.vx > 0 ? 5 : -5), p.y, 9, 7);
       ctx.restore();
     }
   }
 
   function meterBar(x, y, w, h, frac, fill, flip) {
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
-    roundRect(ctx, x - 2, y - 2, w + 4, h + 4, 5);
-    ctx.fill();
+    pen.box(x - 2, y - 2, w + 4, h + 4, 5);
     const fw = Math.max(0, w * frac);
     ctx.fillStyle = fill;
-    if (flip) roundRect(ctx, x + w - fw, y, fw, h, 4);
-    else roundRect(ctx, x, y, fw, h, 4);
-    ctx.fill();
+    if (flip) pen.box(x + w - fw, y, fw, h, 4);
+    else pen.box(x, y, fw, h, 4);
     // Low health flashes red.
     if (frac < 0.3) {
       ctx.fillStyle = `rgba(255, 60, 40, ${0.25 + 0.25 * Math.sin(clock * 8)})`;
-      if (flip) roundRect(ctx, x + w - fw, y, fw, h, 4);
-      else roundRect(ctx, x, y, fw, h, 4);
-      ctx.fill();
+      if (flip) pen.box(x + w - fw, y, fw, h, 4);
+      else pen.box(x, y, fw, h, 4);
     }
   }
 
@@ -352,21 +343,21 @@ export function newRenderer(canvas) {
     ctx.font = `700 22px ${TYPEFACE}`;
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.ink;
-    ctx.fillText(a.cast.name, 40, 44);
+    pen.text(a.cast.name, 40, 44);
     ctx.textAlign = 'right';
-    ctx.fillText(b.cast.name, ARENA.width - 40, 44);
+    pen.text(b.cast.name, ARENA.width - 40, 44);
     meterBar(40, 54, 480, 22, a.hp / BODY.maxHp, COLORS.ember, false);
     meterBar(ARENA.width - 520, 54, 480, 22, b.hp / BODY.maxHp, COLORS.tide, true);
     // Round pips.
     for (let i = 0; i < ROUNDS_NEEDED; i += 1) {
       ctx.fillStyle = i < a.rounds ? COLORS.gold : 'rgba(255,255,255,0.25)';
-      oval(ctx, 56 + i * 26, 96, 8, 8);
+      pen.disc(56 + i * 26, 96, 8, 8);
       ctx.fillStyle = i < b.rounds ? COLORS.gold : 'rgba(255,255,255,0.25)';
-      oval(ctx, ARENA.width - 56 - i * 26, 96, 8, 8);
+      pen.disc(ARENA.width - 56 - i * 26, 96, 8, 8);
     }
     // Clock in the middle.
     ctx.fillStyle = COLORS.shade;
-    oval(ctx, ARENA.width / 2, 66, 42, 42);
+    pen.disc(ARENA.width / 2, 66, 42, 42);
     ctx.strokeStyle = COLORS.gold;
     ctx.lineWidth = 3;
     ctx.beginPath();
@@ -375,32 +366,32 @@ export function newRenderer(canvas) {
     ctx.fillStyle = COLORS.ink;
     ctx.font = `800 34px ${TYPEFACE}`;
     ctx.textAlign = 'center';
-    ctx.fillText(String(Math.ceil(world.clock)), ARENA.width / 2, 78);
+    pen.text(String(Math.ceil(world.clock)), ARENA.width / 2, 78);
     // Energy bars under the health.
     ctx.font = `700 13px ${TYPEFACE}`;
     ctx.textAlign = 'left';
     ctx.fillStyle = COLORS.dim;
-    ctx.fillText('METER', 40, 124);
+    pen.text('METER', 40, 124);
     ctx.textAlign = 'right';
-    ctx.fillText('METER', ARENA.width - 40, 124);
+    pen.text('METER', ARENA.width - 40, 124);
     meterBar(40, 130, 300, 10, a.energy / BODY.maxEnergy, a.cast.aura, false);
     meterBar(ARENA.width - 340, 130, 300, 10, b.energy / BODY.maxEnergy, b.cast.aura, true);
     // Special names when the meter is full.
     if (a.energy >= BODY.specialPrice) {
       ctx.fillStyle = a.cast.aura;
       ctx.textAlign = 'left';
-      ctx.fillText(`${a.cast.special} READY  [H]`, 348, 158);
+      pen.text(`${a.cast.special} READY  [H]`, 348, 158);
     }
     if (b.energy >= BODY.specialPrice) {
       ctx.fillStyle = b.cast.aura;
       ctx.textAlign = 'right';
-      ctx.fillText(`[/]  ${b.cast.special} READY`, ARENA.width - 348, 158);
+      pen.text(`[/]  ${b.cast.special} READY`, ARENA.width - 348, 158);
     }
     // Round label.
     ctx.fillStyle = COLORS.dim;
     ctx.font = `700 15px ${TYPEFACE}`;
     ctx.textAlign = 'center';
-    ctx.fillText(`ROUND ${world.round}`, ARENA.width / 2, 140);
+    pen.text(`ROUND ${world.round}`, ARENA.width / 2, 140);
   }
 
   function placard(text, sub, color) {
@@ -412,12 +403,12 @@ export function newRenderer(canvas) {
     ctx.font = `900 92px ${TYPEFACE}`;
     ctx.shadowColor = 'rgba(0,0,0,0.6)';
     ctx.shadowBlur = 18;
-    ctx.fillText(text, ARENA.width / 2, 330);
+    pen.text(text, ARENA.width / 2, 330);
     ctx.shadowBlur = 0;
     if (sub) {
       ctx.fillStyle = COLORS.ink;
       ctx.font = `700 26px ${TYPEFACE}`;
-      ctx.fillText(sub, ARENA.width / 2, 378);
+      pen.text(sub, ARENA.width / 2, 378);
     }
     ctx.restore();
   }
@@ -430,40 +421,37 @@ export function newRenderer(canvas) {
     ctx.font = `900 110px ${TYPEFACE}`;
     ctx.shadowColor = 'rgba(255, 122, 47, 0.55)';
     ctx.shadowBlur = 30;
-    ctx.fillText('EMBER CLASH', ARENA.width / 2, 250);
+    pen.text('EMBER CLASH', ARENA.width / 2, 250);
     ctx.shadowBlur = 0;
     ctx.fillStyle = COLORS.ink;
     ctx.font = `700 30px ${TYPEFACE}`;
-    ctx.fillText('Ember the fox  vs  Tide the serpent — first to 2 rounds', ARENA.width / 2, 300);
+    pen.text('Ember the fox  vs  Tide the serpent — first to 2 rounds', ARENA.width / 2, 300);
     ctx.font = `400 22px ${TYPEFACE}`;
     ctx.fillStyle = COLORS.dim;
-    ctx.fillText('A two-player fighting game. Same keyboard, two fighters.', ARENA.width / 2, 344);
+    pen.text('A two-player fighting game. Same keyboard, two fighters.', ARENA.width / 2, 344);
     // Controls, two columns with short lines so they never run into each other.
+    const columns = [
+      { x: 200, head: 'PLAYER 1 — EMBER', color: COLORS.ember, lines: ['A / D — move', 'W — jump · S — block', 'F — punch · G — kick · H — Foxfire'] },
+      { x: 780, head: 'PLAYER 2 — TIDE', color: COLORS.tide, lines: ['← / → — move', '↑ — jump · ↓ — block', ', — punch · . — kick · / — Riptide'] },
+    ];
     ctx.textAlign = 'left';
-    const lx = 200;
-    const rx = 780;
-    ctx.font = `700 20px ${TYPEFACE}`;
-    ctx.fillStyle = COLORS.ember;
-    ctx.fillText('PLAYER 1 — EMBER', lx, 420);
-    ctx.fillStyle = COLORS.tide;
-    ctx.fillText('PLAYER 2 — TIDE', rx, 420);
-    ctx.fillStyle = COLORS.ink;
-    ctx.font = `400 19px ${TYPEFACE}`;
-    ctx.fillText('A / D — move', lx, 452);
-    ctx.fillText('W — jump · S — block', lx, 480);
-    ctx.fillText('F — punch · G — kick · H — Foxfire', lx, 508);
-    ctx.fillText('← / → — move', rx, 452);
-    ctx.fillText('↑ — jump · ↓ — block', rx, 480);
-    ctx.fillText(', — punch · . — kick · / — Riptide', rx, 508);
+    for (const col of columns) {
+      ctx.font = `700 20px ${TYPEFACE}`;
+      ctx.fillStyle = col.color;
+      pen.text(col.head, col.x, 420);
+      ctx.fillStyle = COLORS.ink;
+      ctx.font = `400 19px ${TYPEFACE}`;
+      col.lines.forEach((line, i) => pen.text(line, col.x, 452 + i * 28));
+    }
     ctx.textAlign = 'center';
     ctx.font = `700 26px ${TYPEFACE}`;
     ctx.fillStyle = Math.sin(clock * 4) > 0 ? COLORS.gold : COLORS.ink;
-    ctx.fillText('Press Enter, Space or click to fight', ARENA.width / 2, 580);
+    pen.text('Press Enter, Space or click to fight', ARENA.width / 2, 580);
     ctx.font = `400 18px ${TYPEFACE}`;
     ctx.fillStyle = COLORS.dim;
-    ctx.fillText('P — pause      M — mute      R — restart after a match', ARENA.width / 2, 616);
+    pen.text('P — pause      M — mute      R — restart after a match', ARENA.width / 2, 616);
     if (record && (record.wins1 > 0 || record.wins2 > 0)) {
-      ctx.fillText(`Match record — Ember ${record.wins1} : ${record.wins2} Tide`, ARENA.width / 2, 650);
+      pen.text(`Match record — Ember ${record.wins1} : ${record.wins2} Tide`, ARENA.width / 2, 650);
     }
   }
 
@@ -518,7 +506,7 @@ export function newRenderer(canvas) {
       for (const p of sparks) {
         ctx.globalAlpha = Math.max(0, p.life / p.max);
         ctx.fillStyle = p.color;
-        oval(ctx, p.x, p.y, p.size, p.size);
+        pen.disc(p.x, p.y, p.size, p.size);
       }
       ctx.globalAlpha = 1;
       ctx.restore();

@@ -1,6 +1,10 @@
 // Ember Clash — every tuning number and colour lives here.
 // The arena is a fixed 1280x720 logical space; the painter scales it to fit the
 // window, so nothing below depends on the screen size.
+//
+// Shape of the code: a move is built by one helper from its eight numbers in a
+// fixed order (windup, active, recover, reach, damage, stun, meter, push), so
+// the three moves read as three rows of a table instead of three objects.
 
 export const ARENA = { width: 1280, height: 720, floorY: 612 };
 
@@ -11,6 +15,10 @@ export const TICK = 1 / 60;
 export const ROUND_TIME = 60;
 /** First to this many round wins takes the match. */
 export const ROUNDS_NEEDED = 2;
+
+function move(windup, active, recover, reach, dmg, stun, gain, push) {
+  return { windup, active, recover, reach, dmg, stun, gain, push };
+}
 
 export const BODY = {
   w: 64,
@@ -23,10 +31,10 @@ export const BODY = {
   maxEnergy: 100,
   specialPrice: 50,
   // Jab: quick, short reach. Boot: slower, longer reach, heavier hit.
-  punch: { windup: 4, active: 4, recover: 9, reach: 92, dmg: 6, stun: 10, gain: 8, push: 90 },
-  kick: { windup: 8, active: 5, recover: 15, reach: 128, dmg: 10, stun: 16, gain: 12, push: 190 },
+  punch: move(4, 4, 9, 92, 6, 10, 8, 90),
+  kick: move(8, 5, 15, 128, 10, 16, 12, 190),
   // Special: a fireball or wave. It leaves once the windup frames pass.
-  special: { windup: 12, recover: 20, dmg: 12, stun: 14, gain: 0, push: 140 },
+  special: move(12, 0, 20, 0, 12, 14, 0, 140),
   shotSpeed: 560,
   chip: 1,
   flashTime: 0.12,

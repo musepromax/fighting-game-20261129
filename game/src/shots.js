@@ -1,8 +1,12 @@
 // The screenshot scenes behind ?shot=start|play|special|end. Each one plays the
 // real rules forward from a fresh world for a fixed number of ticks, steered by a
-// scripted autopilot (buttons tapped, the way a player taps them), so the frame is
-// what a real game looks like and the same seed always gives the same frame. The
-// end scene's second fighter stands still, so the first knocks them out.
+// scripted autopilot, so the frame is what a real game looks like and the same
+// seed always gives the same frame. The end scene's second fighter stands still,
+// so the first knocks them out.
+//
+// Shape of the code: each autopilot is a table of rules — a test and the input it
+// fires — read top to bottom, first match wins. A rule is one line, so tuning a
+// fighter's behaviour is reordering lines, not rewriting branches.
 
 import { TICK } from './config.js';
 import { HIT, MATCH_DONE, ROUND_DONE } from './world.js';
@@ -10,40 +14,44 @@ import { VIEW_OVER, VIEW_FIGHT, VIEW_TITLE } from './render.js';
 
 const IDLE = { move: 0, jump: false, block: false, punch: false, kick: false, special: false };
 
-// Tap a button for the first 2 ticks of every `period` ticks.
-function tap(tick, period, offset) {
-  return ((tick + offset) % period) < 2;
+function withInput(over) {
+  return { ...IDLE, ...over };
+}
+
+// True for the first 2 ticks of every `period` ticks, offset by `at`.
+function tap(tick, period, at) {
+  return ((tick + at) % period) < 2;
 }
 
 // Ember, the aggressor: walks in, then trades jabs and boots, and throws a
 // special whenever the meter is full.
-function driveEmber(tick, state) {
-  const me = state.pair[0];
-  const foe = state.pair[1];
-  const dist = Math.abs(foe.x - me.x);
-  const toward = foe.x > me.x ? 1 : -1;
-  if (dist > 150) return { move: toward, jump: false, block: false, punch: false, kick: false, special: false };
-  if (me.energy >= 50 && tap(tick, 120, 0)) return { move: 0, jump: false, block: false, punch: false, kick: false, special: true };
-  if (tap(tick, 48, 0)) return { move: 0, jump: false, block: false, punch: true, kick: false, special: false };
-  if (tap(tick, 48, 24)) return { move: 0, jump: false, block: false, punch: false, kick: true, special: false };
-  if (tap(tick, 360, 300)) return { move: 0, jump: true, block: false, punch: false, kick: false, special: false };
-  if ((tick % 240) > 200) return { move: -toward, jump: false, block: true, punch: false, kick: false, special: false };
-  return { move: 0, jump: false, block: false, punch: false, kick: false, special: false };
-}
+const EMBER_RULES = [
+  { test: (me, foe, dist) => dist > 150, act: (me, foe) => withInput({ move: foe.x > me.x ? 1 : -1 }) },
+  { test: (me, foe, dist, tick) => me.energy >= 50 && tap(tick, 120, 0), act: () => withInput({ special: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 48, 0), act: () => withInput({ punch: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 48, 24), act: () => withInput({ kick: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 360, 300), act: () => withInput({ jump: true }) },
+  { test: (me, foe, dist, tick) => (tick % 240) > 200, act: (me, foe) => withInput({ move: foe.x > me.x ? -1 : 1, block: true }) },
+];
 
 // Tide, answering: blocks, trades back, jumps clear, and throws a special too.
-function driveTide(tick, state) {
-  const me = state.pair[1];
-  const foe = state.pair[0];
+const TIDE_RULES = [
+  { test: (me, foe, dist) => dist > 170, act: (me, foe) => withInput({ move: foe.x > me.x ? 1 : -1 }) },
+  { test: (me, foe, dist, tick) => me.energy >= 50 && tap(tick, 150, 0), act: () => withInput({ special: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 72, 36), act: () => withInput({ punch: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 72, 60), act: () => withInput({ kick: true }) },
+  { test: (me, foe, dist, tick) => (tick % 240) > 120 && (tick % 240) < 150, act: () => withInput({ block: true }) },
+  { test: (me, foe, dist, tick) => tap(tick, 300, 200), act: () => withInput({ jump: true }) },
+];
+
+function drive(rules, tick, state, mine, theirs) {
+  const me = state.pair[mine];
+  const foe = state.pair[theirs];
   const dist = Math.abs(foe.x - me.x);
-  const toward = foe.x > me.x ? 1 : -1;
-  if (dist > 170) return { move: toward, jump: false, block: false, punch: false, kick: false, special: false };
-  if (me.energy >= 50 && tap(tick, 150, 0)) return { move: 0, jump: false, block: false, punch: false, kick: false, special: true };
-  if (tap(tick, 72, 36)) return { move: 0, jump: false, block: false, punch: true, kick: false, special: false };
-  if (tap(tick, 72, 60)) return { move: 0, jump: false, block: false, punch: false, kick: true, special: false };
-  if ((tick % 240) > 120 && (tick % 240) < 150) return { move: 0, jump: false, block: true, punch: false, kick: false, special: false };
-  if (tap(tick, 300, 200)) return { move: 0, jump: true, block: false, punch: false, kick: false, special: false };
-  return { move: 0, jump: false, block: false, punch: false, kick: false, special: false };
+  for (const rule of rules) {
+    if (rule.test(me, foe, dist, tick)) return rule.act(me, foe);
+  }
+  return IDLE;
 }
 
 /**
@@ -73,9 +81,9 @@ export function poseShot(name, world) {
     for (let i = 0; i < 60 * 20; i += 1) {
       const me = world.state.pair[0];
       let input;
-      if (me.x < 550) input = { move: 1, jump: false, block: false, punch: false, kick: false, special: false };
+      if (me.x < 550) input = withInput({ move: 1 });
       else if (!thrown && me.energy >= 50) {
-        input = { move: 0, jump: false, block: false, punch: false, kick: false, special: true };
+        input = withInput({ special: true });
         thrown = true;
       } else input = IDLE;
       const ev = world.step(TICK, input, IDLE, true);
@@ -89,7 +97,7 @@ export function poseShot(name, world) {
     world.resetMatch();
     // Tide stands still; Ember walks in and finishes the match.
     for (let i = 0; i < 60 * 120; i += 1) {
-      const ev = world.step(TICK, driveEmber(i, world.state), IDLE, true);
+      const ev = world.step(TICK, drive(EMBER_RULES, i, world.state, 0, 1), IDLE, true);
       if (world.state.stage === 'matchEnd' || (ev & MATCH_DONE)) break;
       if (world.state.stage === 'roundEnd') {
         // Let the round placard finish, then keep going.
@@ -103,7 +111,9 @@ export function poseShot(name, world) {
   // play: about 14 seconds of a real exchange.
   world.resetMatch();
   for (let i = 0; i < 60 * 14; i += 1) {
-    const ev = world.step(TICK, driveEmber(i, world.state), driveTide(i, world.state), true);
+    const a = drive(EMBER_RULES, i, world.state, 0, 1);
+    const b = drive(TIDE_RULES, i, world.state, 1, 0);
+    const ev = world.step(TICK, a, b, true);
     if (ev & (ROUND_DONE | MATCH_DONE)) break;
   }
   return { view: VIEW_FIGHT };

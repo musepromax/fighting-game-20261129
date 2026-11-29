@@ -5,28 +5,44 @@
 // Player 1 (left): A/D move, W jump, S block, F punch, G kick, H special.
 // Player 2 (right): arrows move/jump/block, , punch, . kick, / special.
 // Shared: Enter/Space/click confirm, P/Esc pause, M mute, R restart after a match.
+//
+// Shape of the code: each player's keys are one table of [action, code] pairs,
+// and the one-shot presses are another table of [code, bit] pairs. The tables
+// build the lookup sets, so adding a key is one row, not one more branch.
 
 export const ACT_START = 1;
 export const ACT_PAUSE = 2;
 export const ACT_AGAIN = 4;
 export const ACT_MUTE = 8;
 
-const KEYS_P1 = {
-  left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',
-  punch: 'KeyF', kick: 'KeyG', special: 'KeyH',
-};
-const KEYS_P2 = {
-  left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown',
-  punch: 'Comma', kick: 'Period', special: 'Slash',
-};
-const CONFIRM_KEYS = new Set(['Enter', 'Space']);
-const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
-const AGAIN_KEYS = new Set(['KeyR']);
-const MUTE_KEYS = new Set(['KeyM']);
+const P1_TABLE = [
+  ['left', 'KeyA'], ['right', 'KeyD'], ['jump', 'KeyW'], ['block', 'KeyS'],
+  ['punch', 'KeyF'], ['kick', 'KeyG'], ['special', 'KeyH'],
+];
+const P2_TABLE = [
+  ['left', 'ArrowLeft'], ['right', 'ArrowRight'], ['jump', 'ArrowUp'], ['block', 'ArrowDown'],
+  ['punch', 'Comma'], ['kick', 'Period'], ['special', 'Slash'],
+];
+const PRESS_TABLE = [
+  ['Enter', ACT_START], ['Space', ACT_START],
+  ['KeyP', ACT_PAUSE], ['Escape', ACT_PAUSE],
+  ['KeyR', ACT_AGAIN],
+  ['KeyM', ACT_MUTE],
+];
 
+function tableToMap(table) {
+  const map = {};
+  for (const [action, code] of table) map[action] = code;
+  return map;
+}
+
+const KEYS_P1 = tableToMap(P1_TABLE);
+const KEYS_P2 = tableToMap(P2_TABLE);
+const PRESS_BITS = new Map(PRESS_TABLE);
 const GAME_KEYS = new Set([
-  ...Object.values(KEYS_P1), ...Object.values(KEYS_P2),
-  ...CONFIRM_KEYS, ...PAUSE_KEYS, ...AGAIN_KEYS, ...MUTE_KEYS,
+  ...P1_TABLE.map(([, code]) => code),
+  ...P2_TABLE.map(([, code]) => code),
+  ...PRESS_TABLE.map(([code]) => code),
 ]);
 
 export function newInput(target) {
@@ -38,10 +54,7 @@ export function newInput(target) {
     event.preventDefault();
     held.add(event.code);
     if (event.repeat) return;
-    if (CONFIRM_KEYS.has(event.code)) presses |= ACT_START;
-    else if (PAUSE_KEYS.has(event.code)) presses |= ACT_PAUSE;
-    else if (AGAIN_KEYS.has(event.code)) presses |= ACT_AGAIN;
-    else if (MUTE_KEYS.has(event.code)) presses |= ACT_MUTE;
+    presses |= PRESS_BITS.get(event.code) ?? 0;
   });
   window.addEventListener('keyup', (event) => {
     held.delete(event.code);
@@ -56,13 +69,14 @@ export function newInput(target) {
 
   // The held state of one player, as the world reads it each tick.
   function readPlayer(keys) {
+    const down = (action) => held.has(keys[action]);
     return {
-      move: (held.has(keys.right) ? 1 : 0) - (held.has(keys.left) ? 1 : 0),
-      jump: held.has(keys.jump),
-      block: held.has(keys.block),
-      punch: held.has(keys.punch),
-      kick: held.has(keys.kick),
-      special: held.has(keys.special),
+      move: (down('right') ? 1 : 0) - (down('left') ? 1 : 0),
+      jump: down('jump'),
+      block: down('block'),
+      punch: down('punch'),
+      kick: down('kick'),
+      special: down('special'),
     };
   }
 

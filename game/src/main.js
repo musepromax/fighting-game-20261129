@@ -6,6 +6,10 @@
 // ?seed=N fixes the random pattern. ?shot=start|play|special|end (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
+//
+// Shape of the code: world events and key presses are both handled by small
+// lookup tables — an event bit maps to a handler, a view maps to what a press
+// does there — instead of long if-chains.
 import { SAVE_KEY, TICK } from './config.js';
 import { newWorld, BLOCKED, HIT, MATCH_DONE, ROUND_DONE, SPECIAL_CAST, TIME_UP } from './world.js';
 import { ACT_START, ACT_MUTE, ACT_PAUSE, ACT_AGAIN, newInput } from './input.js';
@@ -58,10 +62,12 @@ function showShot(name) {
 
 function playGame() {
   const input = newInput(canvas);
-  let view = VIEW_TITLE;
-  let record = loadRecord();
-  let leftover = 0;
-  let last = performance.now();
+  const game = {
+    view: VIEW_TITLE,
+    record: loadRecord(),
+    leftover: 0,
+    last: performance.now(),
+  };
 
   // Screen readers (and anyone watching the page's text) hear the view changes.
   function say(message) {
@@ -70,90 +76,103 @@ function playGame() {
 
   function beginMatch() {
     world.resetMatch();
-    leftover = 0;
-    view = VIEW_FIGHT;
+    game.leftover = 0;
+    game.view = VIEW_FIGHT;
     say('Round 1. Ember versus Tide. Fight!');
   }
 
-  function onEvents(events) {
-    const [a, b] = world.state.pair;
-    if (events & HIT) {
+  // One handler per event bit; the loop runs each bit that is set.
+  const onEvent = {
+    [HIT](g) {
+      const [a, b] = world.state.pair;
       const hitFoe = a.mode === 'hit' ? a : b;
       renderer.burst(hitFoe.x, hitFoe.y - 90, '#ffd23e', 10);
       renderer.shake(3);
       sound.punch();
-    }
-    if (events & BLOCKED) {
+    },
+    [BLOCKED]() {
       sound.block();
-    }
-    if (events & SPECIAL_CAST) {
+    },
+    [SPECIAL_CAST]() {
       sound.special();
-    }
-    if (events & ROUND_DONE) {
+    },
+    [ROUND_DONE]() {
       if (world.state.roundWinner >= 0) sound.ko();
       renderer.shake(6);
-    }
-    if (events & MATCH_DONE) {
+    },
+    [MATCH_DONE](g) {
       const w = world.state.matchWinner;
-      if (w === 0) record.wins1 += 1;
-      else if (w === 1) record.wins2 += 1;
-      keepRecord(record);
-      view = VIEW_OVER;
+      if (w === 0) g.record.wins1 += 1;
+      else if (w === 1) g.record.wins2 += 1;
+      keepRecord(g.record);
+      g.view = VIEW_OVER;
       say(w >= 0 ? `${world.state.pair[w].cast.name} wins the match.` : 'Draw.');
-    }
-    if (events & TIME_UP) {
+    },
+    [TIME_UP]() {
       say('Time up.');
+    },
+  };
+
+  function tick() {
+    const before = world.state.stage;
+    const events = world.step(TICK, input.p1(), input.p2());
+    for (const bit of [HIT, BLOCKED, SPECIAL_CAST, ROUND_DONE, MATCH_DONE, TIME_UP]) {
+      if (events & bit) onEvent[bit](game);
+    }
+    // A new round's intro begins: ring the round-start jingle.
+    if (world.state.stage === 'intro' && before !== 'intro') sound.round();
+    if (world.state.stage === 'matchEnd' && game.view === VIEW_FIGHT) {
+      game.view = VIEW_OVER;
     }
   }
 
-  function onPresses() {
+  // What one press does depends on the view the game is in.
+  const onPress = {
+    [VIEW_TITLE](presses) {
+      if (presses & ACT_START) beginMatch();
+    },
+    [VIEW_FIGHT](presses) {
+      if (presses & ACT_PAUSE) {
+        game.view = VIEW_PAUSED;
+        say('Paused.');
+      }
+    },
+    [VIEW_PAUSED](presses) {
+      if (presses & (ACT_PAUSE | ACT_START)) {
+        game.view = VIEW_FIGHT;
+        say('Playing.');
+      }
+    },
+    [VIEW_OVER](presses) {
+      if (presses & (ACT_START | ACT_AGAIN)) beginMatch();
+    },
+  };
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    game.leftover += Math.min((now - game.last) / 1000, MAX_FRAME);
+    game.last = now;
     const presses = input.takePresses();
     if (presses & ACT_MUTE) {
       const muted = sound.toggleMute();
       say(muted ? 'Muted.' : 'Sound on.');
     }
-    if (presses & ACT_START && (view === VIEW_TITLE || view === VIEW_OVER)) beginMatch();
-    else if (presses & ACT_AGAIN && view === VIEW_OVER) beginMatch();
-    else if (presses & ACT_PAUSE && view === VIEW_FIGHT) {
-      view = VIEW_PAUSED;
-      say('Paused.');
-    } else if (presses & (ACT_PAUSE | ACT_START) && view === VIEW_PAUSED) {
-      view = VIEW_FIGHT;
-      say('Playing.');
-    }
-  }
-
-  function tick() {
-    const before = world.state.stage;
-    const events = world.step(TICK, input.p1(), input.p2());
-    onEvents(events);
-    // A new round's intro begins: ring the round-start jingle.
-    if (world.state.stage === 'intro' && before !== 'intro') sound.round();
-    if (world.state.stage === 'matchEnd' && view === VIEW_FIGHT) {
-      view = VIEW_OVER;
-    }
-  }
-
-  function loop(now) {
-    requestAnimationFrame(loop);
-    leftover += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    onPresses();
-    if (view === VIEW_FIGHT) {
-      while (leftover >= TICK && view === VIEW_FIGHT) {
+    onPress[game.view](presses);
+    if (game.view === VIEW_FIGHT) {
+      while (game.leftover >= TICK && game.view === VIEW_FIGHT) {
         tick();
-        leftover -= TICK;
+        game.leftover -= TICK;
       }
     } else {
-      leftover = 0;
+      game.leftover = 0;
     }
-    renderer.paint(world.state, view, record);
+    renderer.paint(world.state, game.view, game.record);
   }
 
   // Leaving the tab pauses a running game rather than letting the clock run unseen.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && view === VIEW_FIGHT) {
-      view = VIEW_PAUSED;
+    if (document.hidden && game.view === VIEW_FIGHT) {
+      game.view = VIEW_PAUSED;
       say('Paused.');
     }
   });
