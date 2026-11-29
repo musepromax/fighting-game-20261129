@@ -1,4 +1,4 @@
-// Keyboard input for two players on one keyboard, plus the one-shot actions
+// Keyboard input for two players on one keyboard, plus the one-shot presses
 // (start, pause, rematch) that the loop takes once, so a press between two
 // frames is never lost and never counted twice.
 //
@@ -6,42 +6,42 @@
 // Player 2 (right): arrows move/jump/block, , punch, . kick, / special.
 // Shared: Enter/Space/click confirm, P/Esc pause, M mute, R restart after a match.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-export const ACTION_RESTART = 4;
-export const ACTION_MUTE = 8;
+export const ACT_START = 1;
+export const ACT_PAUSE = 2;
+export const ACT_AGAIN = 4;
+export const ACT_MUTE = 8;
 
-const P1 = {
+const KEYS_P1 = {
   left: 'KeyA', right: 'KeyD', jump: 'KeyW', block: 'KeyS',
   punch: 'KeyF', kick: 'KeyG', special: 'KeyH',
 };
-const P2 = {
+const KEYS_P2 = {
   left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', block: 'ArrowDown',
   punch: 'Comma', kick: 'Period', special: 'Slash',
 };
-const CONFIRM = new Set(['Enter', 'Space']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-const RESTART = new Set(['KeyR']);
-const MUTE = new Set(['KeyM']);
+const CONFIRM_KEYS = new Set(['Enter', 'Space']);
+const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
+const AGAIN_KEYS = new Set(['KeyR']);
+const MUTE_KEYS = new Set(['KeyM']);
 
 const GAME_KEYS = new Set([
-  ...Object.values(P1), ...Object.values(P2),
-  ...CONFIRM, ...PAUSE, ...RESTART, ...MUTE,
+  ...Object.values(KEYS_P1), ...Object.values(KEYS_P2),
+  ...CONFIRM_KEYS, ...PAUSE_KEYS, ...AGAIN_KEYS, ...MUTE_KEYS,
 ]);
 
-export function createInput(target) {
+export function newInput(target) {
   const held = new Set();
-  let actions = 0;
+  let presses = 0;
 
   window.addEventListener('keydown', (event) => {
     if (!GAME_KEYS.has(event.code)) return;
     event.preventDefault();
     held.add(event.code);
     if (event.repeat) return;
-    if (CONFIRM.has(event.code)) actions |= ACTION_CONFIRM;
-    else if (PAUSE.has(event.code)) actions |= ACTION_PAUSE;
-    else if (RESTART.has(event.code)) actions |= ACTION_RESTART;
-    else if (MUTE.has(event.code)) actions |= ACTION_MUTE;
+    if (CONFIRM_KEYS.has(event.code)) presses |= ACT_START;
+    else if (PAUSE_KEYS.has(event.code)) presses |= ACT_PAUSE;
+    else if (AGAIN_KEYS.has(event.code)) presses |= ACT_AGAIN;
+    else if (MUTE_KEYS.has(event.code)) presses |= ACT_MUTE;
   });
   window.addEventListener('keyup', (event) => {
     held.delete(event.code);
@@ -51,11 +51,11 @@ export function createInput(target) {
     held.clear();
   });
   target.addEventListener('pointerdown', () => {
-    actions |= ACTION_CONFIRM;
+    presses |= ACT_START;
   });
 
-  // The held state of one player, as the world reads it each step.
-  function playerState(keys) {
+  // The held state of one player, as the world reads it each tick.
+  function readPlayer(keys) {
     return {
       move: (held.has(keys.right) ? 1 : 0) - (held.has(keys.left) ? 1 : 0),
       jump: held.has(keys.jump),
@@ -67,12 +67,12 @@ export function createInput(target) {
   }
 
   return {
-    p1() { return playerState(P1); },
-    p2() { return playerState(P2); },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
+    p1() { return readPlayer(KEYS_P1); },
+    p2() { return readPlayer(KEYS_P2); },
+    /** The one-shot presses since the last call, as ACT_* flags. */
+    takePresses() {
+      const taken = presses;
+      presses = 0;
       return taken;
     },
   };

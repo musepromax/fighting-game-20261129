@@ -1,250 +1,250 @@
-// The fight: two fighters, physics, attacks, hitboxes, projectiles, the round
-// timer and best-of-three rounds. Pure simulation — the same inputs always give
+// The fight: two combatants, physics, strikes, hitboxes, flying shots, the round
+// clock and best-of-three rounds. Pure simulation — the same inputs always give
 // the same fight, which is what makes the screenshot scenes repeatable.
-// No randomness anywhere in here.
+// Nothing random happens in here.
 
-import { FIELD, FIGHTER, FIGHTERS, ROUNDS_TO_WIN, ROUND_SECONDS, STEP } from './config.js';
+import { ARENA, BODY, CAST, ROUNDS_NEEDED, ROUND_TIME, TICK } from './config.js';
 
-export const EVENT_HIT = 1;
-export const EVENT_BLOCK = 2;
-export const EVENT_SPECIAL = 4;
-export const EVENT_ROUND = 8;
-export const EVENT_MATCH = 16;
-export const EVENT_TIMEOUT = 32;
+export const HIT = 1;
+export const BLOCKED = 2;
+export const SPECIAL_CAST = 4;
+export const ROUND_DONE = 8;
+export const MATCH_DONE = 16;
+export const TIME_UP = 32;
 
-const ARENA_LEFT = 50;
-const ARENA_RIGHT = FIELD.width - 50;
-const INTRO_SECONDS = 1.6;
-const ROUND_END_SECONDS = 2.0;
-const KO_DELAY_SECONDS = 0.9;
+const EDGE_LEFT = 50;
+const EDGE_RIGHT = ARENA.width - 50;
+const INTRO_TIME = 1.6;
+const ROUND_END_TIME = 2.0;
+const DOWN_WAIT = 0.9;
 
-function newFighter(def, x, facing) {
+function spawn(cast, x, dir) {
   return {
-    def,
+    cast,
     x,
-    y: FIELD.groundY,
+    y: ARENA.floorY,
     vx: 0,
     vy: 0,
-    facing,
-    onGround: true,
-    health: FIGHTER.maxHealth,
-    meter: 0,
-    roundsWon: 0,
-    state: 'idle',
-    stateTime: 0,
-    attack: null,
-    hitDone: false,
-    hitStunFrames: 10,
-    flash: 0,
-    ko: false,
+    dir,
+    grounded: true,
+    hp: BODY.maxHp,
+    energy: 0,
+    rounds: 0,
+    mode: 'idle',
+    modeT: 0,
+    move: null,
+    struck: false,
+    stun: 10,
+    flashT: 0,
+    down: false,
     // Edge-trigger memory for this fighter's buttons.
-    prev: { jump: false, punch: false, kick: false, special: false },
+    last: { jump: false, punch: false, kick: false, special: false },
   };
 }
 
-function bodyBox(f) {
-  const h = f.state === 'block' ? FIGHTER.crouchHeight : FIGHTER.height;
-  return { x: f.x - FIGHTER.width / 2, y: f.y - h, w: FIGHTER.width, h };
+function frameBox(f) {
+  const h = f.mode === 'block' ? BODY.crouchH : BODY.h;
+  return { x: f.x - BODY.w / 2, y: f.y - h, w: BODY.w, h };
 }
 
-function overlap(a, b) {
+function hits(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-export function createWorld() {
+export function newWorld() {
   const state = {
-    fighters: [newFighter(FIGHTERS[0], 420, 1), newFighter(FIGHTERS[1], 860, -1)],
-    projectiles: [],
-    phase: 'intro', // intro -> fight -> roundEnd -> (intro | matchEnd)
-    phaseTime: 0,
-    timer: ROUND_SECONDS,
+    pair: [spawn(CAST[0], 420, 1), spawn(CAST[1], 860, -1)],
+    shots: [],
+    stage: 'intro', // intro -> fight -> roundEnd -> (intro | matchEnd)
+    stageT: 0,
+    clock: ROUND_TIME,
     round: 1,
-    winner: -1, // fighter index of the round winner, -1 for a draw
+    roundWinner: -1, // index of the round winner, -1 for a draw
     matchWinner: -1,
-    time: 0,
-    koAt: 0,
+    elapsed: 0,
+    downAt: 0,
   };
 
-  function resetRound() {
-    const [a, b] = state.fighters;
+  function freshRound() {
+    const [a, b] = state.pair;
     a.x = 420;
     b.x = 860;
-    for (const f of state.fighters) {
-      f.y = FIELD.groundY;
+    for (const f of state.pair) {
+      f.y = ARENA.floorY;
       f.vx = 0;
       f.vy = 0;
-      f.health = FIGHTER.maxHealth;
-      f.meter = 0;
-      f.state = 'idle';
-      f.stateTime = 0;
-      f.attack = null;
-      f.hitDone = false;
-      f.hitStunFrames = 10;
-      f.flash = 0;
-      f.ko = false;
-      f.onGround = true;
-      f.prev = { jump: false, punch: false, kick: false, special: false };
+      f.hp = BODY.maxHp;
+      f.energy = 0;
+      f.mode = 'idle';
+      f.modeT = 0;
+      f.move = null;
+      f.struck = false;
+      f.stun = 10;
+      f.flashT = 0;
+      f.down = false;
+      f.grounded = true;
+      f.last = { jump: false, punch: false, kick: false, special: false };
     }
-    a.facing = 1;
-    b.facing = -1;
-    state.projectiles = [];
-    state.phase = 'intro';
-    state.phaseTime = 0;
-    state.timer = ROUND_SECONDS;
-    state.winner = -1;
-    state.koAt = 0;
+    a.dir = 1;
+    b.dir = -1;
+    state.shots = [];
+    state.stage = 'intro';
+    state.stageT = 0;
+    state.clock = ROUND_TIME;
+    state.roundWinner = -1;
+    state.downAt = 0;
   }
 
-  function resetMatch() {
-    for (const f of state.fighters) f.roundsWon = 0;
+  function freshMatch() {
+    for (const f of state.pair) f.rounds = 0;
     state.round = 1;
     state.matchWinner = -1;
-    resetRound();
+    freshRound();
   }
 
-  function beginAttack(f, kind) {
-    const spec = FIGHTER[kind];
-    f.state = kind;
-    f.stateTime = 0;
-    f.attack = { kind, spec };
-    f.hitDone = false;
+  function beginMove(f, kind) {
+    const spec = BODY[kind];
+    f.mode = kind;
+    f.modeT = 0;
+    f.move = { kind, spec };
+    f.struck = false;
   }
 
   function beginSpecial(f) {
-    f.meter -= FIGHTER.specialCost;
-    f.state = 'special';
-    f.stateTime = 0;
-    f.attack = { kind: 'special', spec: FIGHTER.special };
-    f.hitDone = false;
+    f.energy -= BODY.specialPrice;
+    f.mode = 'special';
+    f.modeT = 0;
+    f.move = { kind: 'special', spec: BODY.special };
+    f.struck = false;
   }
 
-  function attackBox(f) {
-    const spec = f.attack.spec;
-    const front = f.x + (f.facing * FIGHTER.width) / 2;
-    const reach = spec.range;
-    const top = f.y - (f.attack.kind === 'punch' ? 118 : 132);
+  function strikeBox(f) {
+    const spec = f.move.spec;
+    const front = f.x + (f.dir * BODY.w) / 2;
+    const reach = spec.reach;
+    const top = f.y - (f.move.kind === 'punch' ? 118 : 132);
     return {
-      x: f.facing === 1 ? front : front - reach,
+      x: f.dir === 1 ? front : front - reach,
       y: top,
       w: reach,
-      h: f.attack.kind === 'punch' ? 46 : 60,
+      h: f.move.kind === 'punch' ? 46 : 60,
     };
   }
 
-  function landHit(attacker, defender, damage, hitstun, knock, meterGain) {
-    const blocking = defender.state === 'block' && defender.facing === -attacker.facing;
-    if (blocking) {
-      defender.health = Math.max(0, defender.health - FIGHTER.blockChip);
-      defender.vx = attacker.facing * 60;
-      defender.state = 'block';
-      defender.stateTime = 0;
-      attacker.meter = Math.min(FIGHTER.maxMeter, attacker.meter + 4);
-      return EVENT_BLOCK;
+  function dealHit(attacker, defender, dmg, stun, push, gain) {
+    const guarding = defender.mode === 'block' && defender.dir === -attacker.dir;
+    if (guarding) {
+      defender.hp = Math.max(0, defender.hp - BODY.chip);
+      defender.vx = attacker.dir * 60;
+      defender.mode = 'block';
+      defender.modeT = 0;
+      attacker.energy = Math.min(BODY.maxEnergy, attacker.energy + 4);
+      return BLOCKED;
     }
-    defender.health = Math.max(0, defender.health - damage);
-    defender.vx = attacker.facing * knock;
-    defender.state = 'hit';
-    defender.stateTime = 0;
-    defender.attack = null;
-    defender.hitStunFrames = hitstun;
-    defender.flash = FIGHTER.hitFlash;
-    attacker.meter = Math.min(FIGHTER.maxMeter, attacker.meter + meterGain);
-    defender.meter = Math.min(FIGHTER.maxMeter, defender.meter + 4);
-    if (defender.health <= 0) {
-      defender.ko = true;
-      defender.state = 'ko';
-      defender.stateTime = 0;
+    defender.hp = Math.max(0, defender.hp - dmg);
+    defender.vx = attacker.dir * push;
+    defender.mode = 'hit';
+    defender.modeT = 0;
+    defender.move = null;
+    defender.stun = stun;
+    defender.flashT = BODY.flashTime;
+    attacker.energy = Math.min(BODY.maxEnergy, attacker.energy + gain);
+    defender.energy = Math.min(BODY.maxEnergy, defender.energy + 4);
+    if (defender.hp <= 0) {
+      defender.down = true;
+      defender.mode = 'ko';
+      defender.modeT = 0;
     }
-    return EVENT_HIT;
+    return HIT;
   }
 
-  // Advance one fighter one step; returns the events this fighter caused.
-  function stepFighter(f, foe, input) {
+  // Move one fighter one tick; returns the events this fighter caused.
+  function advanceFighter(f, foe, input) {
     let events = 0;
-    const prev = f.prev;
-    const pressed = {
-      jump: input.jump && !prev.jump,
-      punch: input.punch && !prev.punch,
-      kick: input.kick && !prev.kick,
-      special: input.special && !prev.special,
+    const last = f.last;
+    const tapped = {
+      jump: input.jump && !last.jump,
+      punch: input.punch && !last.punch,
+      kick: input.kick && !last.kick,
+      special: input.special && !last.special,
     };
-    f.prev = { jump: input.jump, punch: input.punch, kick: input.kick, special: input.special };
-    f.stateTime += 1;
-    if (f.flash > 0) f.flash -= STEP;
+    f.last = { jump: input.jump, punch: input.punch, kick: input.kick, special: input.special };
+    f.modeT += 1;
+    if (f.flashT > 0) f.flashT -= TICK;
 
-    // Face the foe whenever free to act.
-    if (f.state === 'idle' || f.state === 'walk') {
-      f.facing = foe.x >= f.x ? 1 : -1;
+    // Turn to face the foe whenever free to act.
+    if (f.mode === 'idle' || f.mode === 'walk') {
+      f.dir = foe.x >= f.x ? 1 : -1;
     }
 
-    switch (f.state) {
+    switch (f.mode) {
       case 'idle':
       case 'walk': {
-        f.vx = input.move * FIGHTER.walkSpeed;
-        f.state = input.move !== 0 ? 'walk' : 'idle';
-        if (pressed.jump && f.onGround) {
-          f.vy = -FIGHTER.jumpSpeed;
-          f.onGround = false;
-          f.state = 'jump';
+        f.vx = input.move * BODY.walk;
+        f.mode = input.move !== 0 ? 'walk' : 'idle';
+        if (tapped.jump && f.grounded) {
+          f.vy = -BODY.jumpV;
+          f.grounded = false;
+          f.mode = 'jump';
         } else if (input.block) {
-          f.state = 'block';
+          f.mode = 'block';
           f.vx = 0;
-        } else if (pressed.punch) beginAttack(f, 'punch');
-        else if (pressed.kick) beginAttack(f, 'kick');
-        else if (pressed.special && f.meter >= FIGHTER.specialCost) beginSpecial(f);
+        } else if (tapped.punch) beginMove(f, 'punch');
+        else if (tapped.kick) beginMove(f, 'kick');
+        else if (tapped.special && f.energy >= BODY.specialPrice) beginSpecial(f);
         break;
       }
       case 'block': {
         f.vx = 0;
-        if (!input.block) f.state = 'idle';
-        else if (pressed.jump && f.onGround) {
-          f.vy = -FIGHTER.jumpSpeed;
-          f.onGround = false;
-          f.state = 'jump';
+        if (!input.block) f.mode = 'idle';
+        else if (tapped.jump && f.grounded) {
+          f.vy = -BODY.jumpV;
+          f.grounded = false;
+          f.mode = 'jump';
         }
         break;
       }
       case 'jump': {
-        f.vx = input.move * FIGHTER.walkSpeed * 0.85;
-        if (f.onGround) f.state = 'idle';
+        f.vx = input.move * BODY.walk * 0.85;
+        if (f.grounded) f.mode = 'idle';
         break;
       }
       case 'punch':
       case 'kick': {
         f.vx = 0;
-        const spec = f.attack.spec;
-        const total = spec.startup + spec.active + spec.recover;
-        if (!f.hitDone && f.stateTime >= spec.startup && f.stateTime < spec.startup + spec.active) {
-          if (overlap(attackBox(f), bodyBox(foe)) && !foe.ko) {
-            f.hitDone = true;
-            events |= landHit(f, foe, spec.damage, spec.hitstun, spec.knock, spec.meter);
+        const spec = f.move.spec;
+        const total = spec.windup + spec.active + spec.recover;
+        if (!f.struck && f.modeT >= spec.windup && f.modeT < spec.windup + spec.active) {
+          if (hits(strikeBox(f), frameBox(foe)) && !foe.down) {
+            f.struck = true;
+            events |= dealHit(f, foe, spec.dmg, spec.stun, spec.push, spec.gain);
           }
         }
-        if (f.stateTime >= total) f.state = 'idle';
+        if (f.modeT >= total) f.mode = 'idle';
         break;
       }
       case 'special': {
         f.vx = 0;
-        const spec = f.attack.spec;
-        if (!f.hitDone && f.stateTime === spec.startup) {
-          f.hitDone = true;
-          state.projectiles.push({
-            x: f.x + (f.facing * (FIGHTER.width / 2 + 18)),
+        const spec = f.move.spec;
+        if (!f.struck && f.modeT === spec.windup) {
+          f.struck = true;
+          state.shots.push({
+            x: f.x + (f.dir * (BODY.w / 2 + 18)),
             y: f.y - 96,
-            vx: f.facing * FIGHTER.projectileSpeed,
-            owner: state.fighters.indexOf(f),
-            color: f.def.specialColor,
-            name: f.def.specialName,
+            vx: f.dir * BODY.shotSpeed,
+            owner: state.pair.indexOf(f),
+            color: f.cast.shotColor,
+            name: f.cast.special,
           });
-          events |= EVENT_SPECIAL;
+          events |= SPECIAL_CAST;
         }
-        if (f.stateTime >= spec.startup + spec.recover) f.state = 'idle';
+        if (f.modeT >= spec.windup + spec.recover) f.mode = 'idle';
         break;
       }
       case 'hit': {
-        if (f.stateTime >= f.hitStunFrames) {
-          f.state = 'idle';
-          f.stateTime = 0;
+        if (f.modeT >= f.stun) {
+          f.mode = 'idle';
+          f.modeT = 0;
         }
         break;
       }
@@ -257,128 +257,128 @@ export function createWorld() {
     }
 
     // Gravity and the floor.
-    if (!f.onGround) {
-      f.vy += FIGHTER.gravity * STEP;
-      f.y += f.vy * STEP;
-      if (f.y >= FIELD.groundY) {
-        f.y = FIELD.groundY;
+    if (!f.grounded) {
+      f.vy += BODY.grav * TICK;
+      f.y += f.vy * TICK;
+      if (f.y >= ARENA.floorY) {
+        f.y = ARENA.floorY;
         f.vy = 0;
-        f.onGround = true;
-        if (f.state === 'jump') f.state = 'idle';
+        f.grounded = true;
+        if (f.mode === 'jump') f.mode = 'idle';
       }
     }
-    f.x += f.vx * STEP;
+    f.x += f.vx * TICK;
     // Friction on the ground for knockback.
-    if (f.onGround && (f.state === 'hit' || f.state === 'block' || f.state === 'ko')) f.vx *= 0.86;
-    f.x = Math.max(ARENA_LEFT, Math.min(ARENA_RIGHT, f.x));
+    if (f.grounded && (f.mode === 'hit' || f.mode === 'block' || f.mode === 'ko')) f.vx *= 0.86;
+    f.x = Math.max(EDGE_LEFT, Math.min(EDGE_RIGHT, f.x));
     return events;
   }
 
-  function stepProjectiles() {
+  function advanceShots() {
     let events = 0;
-    for (const p of state.projectiles) p.x += p.vx * STEP;
-    // Opposing projectiles cancel each other out.
-    for (let i = 0; i < state.projectiles.length; i += 1) {
-      for (let j = i + 1; j < state.projectiles.length; j += 1) {
-        const a = state.projectiles[i];
-        const b = state.projectiles[j];
+    for (const p of state.shots) p.x += p.vx * TICK;
+    // Opposing shots cancel each other out.
+    for (let i = 0; i < state.shots.length; i += 1) {
+      for (let j = i + 1; j < state.shots.length; j += 1) {
+        const a = state.shots[i];
+        const b = state.shots[j];
         if (a.owner !== b.owner && Math.abs(a.x - b.x) < 36 && Math.abs(a.y - b.y) < 40) {
           a.dead = true;
           b.dead = true;
         }
       }
     }
-    for (const p of state.projectiles) {
+    for (const p of state.shots) {
       if (p.dead) continue;
-      const foe = state.fighters[1 - p.owner];
-      const owner = state.fighters[p.owner];
-      if (!foe.ko && Math.abs(p.x - foe.x) < FIGHTER.width / 2 + 16 && p.y > foe.y - FIGHTER.height && p.y < foe.y) {
+      const foe = state.pair[1 - p.owner];
+      const owner = state.pair[p.owner];
+      if (!foe.down && Math.abs(p.x - foe.x) < BODY.w / 2 + 16 && p.y > foe.y - BODY.h && p.y < foe.y) {
         p.dead = true;
-        events |= landHit(owner, foe, FIGHTER.special.damage, FIGHTER.special.hitstun, FIGHTER.special.knock, 0);
-      } else if (p.x < ARENA_LEFT - 40 || p.x > ARENA_RIGHT + 40) {
+        events |= dealHit(owner, foe, BODY.special.dmg, BODY.special.stun, BODY.special.push, 0);
+      } else if (p.x < EDGE_LEFT - 40 || p.x > EDGE_RIGHT + 40) {
         p.dead = true;
       }
     }
-    state.projectiles = state.projectiles.filter((p) => !p.dead);
+    state.shots = state.shots.filter((p) => !p.dead);
     return events;
   }
 
   function keepApart() {
-    const [a, b] = state.fighters;
-    if (a.ko || b.ko) return;
-    const minGap = FIGHTER.width * 0.9;
+    const [a, b] = state.pair;
+    if (a.down || b.down) return;
+    const minGap = BODY.w * 0.9;
     const gap = b.x - a.x;
     if (Math.abs(gap) < minGap) {
-      const push = (minGap - Math.abs(gap)) / 2;
+      const shove = (minGap - Math.abs(gap)) / 2;
       const dir = gap >= 0 ? 1 : -1;
-      a.x = Math.max(ARENA_LEFT, a.x - push * dir);
-      b.x = Math.min(ARENA_RIGHT, b.x + push * dir);
+      a.x = Math.max(EDGE_LEFT, a.x - shove * dir);
+      b.x = Math.min(EDGE_RIGHT, b.x + shove * dir);
     }
   }
 
-  function endRound(winner) {
-    state.winner = winner;
-    state.phase = 'roundEnd';
-    state.phaseTime = 0;
-    if (winner >= 0) state.fighters[winner].roundsWon += 1;
-    return EVENT_ROUND;
+  function closeRound(winner) {
+    state.roundWinner = winner;
+    state.stage = 'roundEnd';
+    state.stageT = 0;
+    if (winner >= 0) state.pair[winner].rounds += 1;
+    return ROUND_DONE;
   }
 
   return {
     state,
-    resetMatch,
-    resetRound,
-    /** Advance the simulation one fixed step. `demo` skips the intro banner (shots). */
+    resetMatch: freshMatch,
+    resetRound: freshRound,
+    /** Advance the simulation one fixed tick. `demo` skips the intro placard (shots). */
     step(dt, input1, input2, demo = false) {
       let events = 0;
-      state.time += dt;
-      state.phaseTime += dt;
+      state.elapsed += dt;
+      state.stageT += dt;
 
-      if (state.phase === 'intro') {
-        if (demo || state.phaseTime >= INTRO_SECONDS) {
-          state.phase = 'fight';
-          state.phaseTime = 0;
+      if (state.stage === 'intro') {
+        if (demo || state.stageT >= INTRO_TIME) {
+          state.stage = 'fight';
+          state.stageT = 0;
         }
         return events;
       }
-      if (state.phase === 'matchEnd') return events;
-      if (state.phase === 'roundEnd') {
-        if (state.phaseTime >= ROUND_END_SECONDS) {
-          if (state.fighters[0].roundsWon >= ROUNDS_TO_WIN || state.fighters[1].roundsWon >= ROUNDS_TO_WIN) {
-            state.matchWinner = state.fighters[0].roundsWon > state.fighters[1].roundsWon ? 0 : 1;
-            state.phase = 'matchEnd';
-            state.phaseTime = 0;
-            events |= EVENT_MATCH;
+      if (state.stage === 'matchEnd') return events;
+      if (state.stage === 'roundEnd') {
+        if (state.stageT >= ROUND_END_TIME) {
+          if (state.pair[0].rounds >= ROUNDS_NEEDED || state.pair[1].rounds >= ROUNDS_NEEDED) {
+            state.matchWinner = state.pair[0].rounds > state.pair[1].rounds ? 0 : 1;
+            state.stage = 'matchEnd';
+            state.stageT = 0;
+            events |= MATCH_DONE;
           } else {
             state.round += 1;
-            resetRound();
+            freshRound();
           }
         }
         return events;
       }
 
-      // Fight phase.
-      state.timer -= dt;
-      const [a, b] = state.fighters;
-      events |= stepFighter(a, b, input1);
-      events |= stepFighter(b, a, input2);
-      events |= stepProjectiles();
+      // Fight stage.
+      state.clock -= dt;
+      const [a, b] = state.pair;
+      events |= advanceFighter(a, b, input1);
+      events |= advanceFighter(b, a, input2);
+      events |= advanceShots();
       keepApart();
 
       // KO or time.
-      const ko = a.ko || b.ko;
-      if (ko) {
-        if (!state.koAt) state.koAt = state.time;
-        if (state.time - state.koAt >= KO_DELAY_SECONDS) {
-          const winner = a.ko && b.ko ? -1 : a.ko ? 1 : 0;
-          events |= endRound(winner);
-          state.koAt = 0;
+      const down = a.down || b.down;
+      if (down) {
+        if (!state.downAt) state.downAt = state.elapsed;
+        if (state.elapsed - state.downAt >= DOWN_WAIT) {
+          const winner = a.down && b.down ? -1 : a.down ? 1 : 0;
+          events |= closeRound(winner);
+          state.downAt = 0;
         }
-      } else if (state.timer <= 0) {
-        state.timer = 0;
-        const winner = a.health === b.health ? -1 : a.health > b.health ? 0 : 1;
-        events |= endRound(winner);
-        events |= EVENT_TIMEOUT;
+      } else if (state.clock <= 0) {
+        state.clock = 0;
+        const winner = a.hp === b.hp ? -1 : a.hp > b.hp ? 0 : 1;
+        events |= closeRound(winner);
+        events |= TIME_UP;
       }
       return events;
     },

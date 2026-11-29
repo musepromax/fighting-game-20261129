@@ -1,17 +1,17 @@
 // Boot and the one loop: input is read every frame, the world advances in fixed
-// 1/60 s steps (several in a slow frame, none in a fast one), and the renderer
-// paints what is there. The game moves between four screens: title, play, paused
+// 1/60 s ticks (several in a slow frame, none in a fast one), and the painter
+// draws what is there. The game moves between four views: title, fight, paused
 // and match over.
 //
 // ?seed=N fixes the random pattern. ?shot=start|play|special|end (with &seed=N)
 // stages that scene instead of running the loop, paints it twice and sets
 // window.__shotReady for a screenshot.
-import { RECORD_KEY, STEP } from './config.js';
-import { createWorld, EVENT_BLOCK, EVENT_HIT, EVENT_MATCH, EVENT_ROUND, EVENT_SPECIAL, EVENT_TIMEOUT } from './world.js';
-import { ACTION_CONFIRM, ACTION_MUTE, ACTION_PAUSE, ACTION_RESTART, createInput } from './input.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { createSound } from './sound.js';
-import { stageShot } from './shots.js';
+import { SAVE_KEY, TICK } from './config.js';
+import { newWorld, BLOCKED, HIT, MATCH_DONE, ROUND_DONE, SPECIAL_CAST, TIME_UP } from './world.js';
+import { ACT_START, ACT_MUTE, ACT_PAUSE, ACT_AGAIN, newInput } from './input.js';
+import { newRenderer, VIEW_OVER, VIEW_PAUSED, VIEW_FIGHT, VIEW_TITLE } from './render.js';
+import { newSound } from './sound.js';
+import { poseShot } from './shots.js';
 
 /** The longest frame the loop catches up on; a longer stall (a hidden tab) is dropped, not replayed. */
 const MAX_FRAME = 0.25;
@@ -21,13 +21,13 @@ const shot = params.get('shot');
 
 const canvas = document.getElementById('game');
 const status = document.getElementById('status');
-const world = createWorld();
-const renderer = createRenderer(canvas);
-const sound = createSound();
+const world = newWorld();
+const renderer = newRenderer(canvas);
+const sound = newSound();
 
-function readRecord() {
+function loadRecord() {
   try {
-    const raw = window.localStorage.getItem(RECORD_KEY);
+    const raw = window.localStorage.getItem(SAVE_KEY);
     if (!raw) return { wins1: 0, wins2: 0 };
     const parsed = JSON.parse(raw);
     return { wins1: parsed.wins1 | 0, wins2: parsed.wins2 | 0 };
@@ -36,19 +36,19 @@ function readRecord() {
   }
 }
 
-function saveRecord(record) {
+function keepRecord(record) {
   try {
-    window.localStorage.setItem(RECORD_KEY, JSON.stringify(record));
+    window.localStorage.setItem(SAVE_KEY, JSON.stringify(record));
   } catch {
     // Storage can be off (private windows): the record then lasts this visit only.
   }
 }
 
-function runShot(name) {
-  const scene = stageShot(name, world);
+function showShot(name) {
+  const scene = poseShot(name, world);
   let painted = 0;
   function paint() {
-    renderer.draw(world.state, scene.screen, readRecord());
+    renderer.paint(world.state, scene.view, loadRecord());
     painted += 1;
     if (painted < 2) requestAnimationFrame(paint);
     else window.__shotReady = true;
@@ -56,108 +56,111 @@ function runShot(name) {
   requestAnimationFrame(paint);
 }
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let record = readRecord();
-  let accumulator = 0;
+function playGame() {
+  const input = newInput(canvas);
+  let view = VIEW_TITLE;
+  let record = loadRecord();
+  let leftover = 0;
   let last = performance.now();
 
-  // Screen readers (and anyone watching the page's text) hear the screen changes.
-  function announce(message) {
+  // Screen readers (and anyone watching the page's text) hear the view changes.
+  function say(message) {
     status.textContent = message;
   }
 
-  function startMatch() {
+  function beginMatch() {
     world.resetMatch();
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    announce('Round 1. Ember versus Tide. Fight!');
+    leftover = 0;
+    view = VIEW_FIGHT;
+    say('Round 1. Ember versus Tide. Fight!');
   }
 
-  function handleEvents(events) {
-    const [a, b] = world.state.fighters;
-    if (events & EVENT_HIT) {
-      const hitFoe = a.state === 'hit' ? a : b;
+  function onEvents(events) {
+    const [a, b] = world.state.pair;
+    if (events & HIT) {
+      const hitFoe = a.mode === 'hit' ? a : b;
       renderer.burst(hitFoe.x, hitFoe.y - 90, '#ffd23e', 10);
       renderer.shake(3);
       sound.punch();
     }
-    if (events & EVENT_BLOCK) {
+    if (events & BLOCKED) {
       sound.block();
     }
-    if (events & EVENT_SPECIAL) {
+    if (events & SPECIAL_CAST) {
       sound.special();
     }
-    if (events & EVENT_ROUND) {
-      if (world.state.winner >= 0) sound.ko();
+    if (events & ROUND_DONE) {
+      if (world.state.roundWinner >= 0) sound.ko();
       renderer.shake(6);
     }
-    if (events & EVENT_MATCH) {
+    if (events & MATCH_DONE) {
       const w = world.state.matchWinner;
       if (w === 0) record.wins1 += 1;
       else if (w === 1) record.wins2 += 1;
-      saveRecord(record);
-      screen = SCREEN_OVER;
-      announce(w >= 0 ? `${world.state.fighters[w].def.name} wins the match.` : 'Draw.');
+      keepRecord(record);
+      view = VIEW_OVER;
+      say(w >= 0 ? `${world.state.pair[w].cast.name} wins the match.` : 'Draw.');
     }
-    if (events & EVENT_TIMEOUT) {
-      announce('Time up.');
+    if (events & TIME_UP) {
+      say('Time up.');
     }
   }
 
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_MUTE) {
+  function onPresses() {
+    const presses = input.takePresses();
+    if (presses & ACT_MUTE) {
       const muted = sound.toggleMute();
-      announce(muted ? 'Muted.' : 'Sound on.');
+      say(muted ? 'Muted.' : 'Sound on.');
     }
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startMatch();
-    else if (actions & ACTION_RESTART && screen === SCREEN_OVER) startMatch();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Playing.');
-    }
-  }
-
-  function step() {
-    const events = world.step(STEP, input.p1(), input.p2());
-    handleEvents(events);
-    if (world.state.phase === 'matchEnd' && screen === SCREEN_PLAY) {
-      screen = SCREEN_OVER;
+    if (presses & ACT_START && (view === VIEW_TITLE || view === VIEW_OVER)) beginMatch();
+    else if (presses & ACT_AGAIN && view === VIEW_OVER) beginMatch();
+    else if (presses & ACT_PAUSE && view === VIEW_FIGHT) {
+      view = VIEW_PAUSED;
+      say('Paused.');
+    } else if (presses & (ACT_PAUSE | ACT_START) && view === VIEW_PAUSED) {
+      view = VIEW_FIGHT;
+      say('Playing.');
     }
   }
 
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
+  function tick() {
+    const before = world.state.stage;
+    const events = world.step(TICK, input.p1(), input.p2());
+    onEvents(events);
+    // A new round's intro begins: ring the round-start jingle.
+    if (world.state.stage === 'intro' && before !== 'intro') sound.round();
+    if (world.state.stage === 'matchEnd' && view === VIEW_FIGHT) {
+      view = VIEW_OVER;
+    }
+  }
+
+  function loop(now) {
+    requestAnimationFrame(loop);
+    leftover += Math.min((now - last) / 1000, MAX_FRAME);
     last = now;
-    handleActions();
-    if (screen === SCREEN_PLAY) {
-      while (accumulator >= STEP && screen === SCREEN_PLAY) {
-        step();
-        accumulator -= STEP;
+    onPresses();
+    if (view === VIEW_FIGHT) {
+      while (leftover >= TICK && view === VIEW_FIGHT) {
+        tick();
+        leftover -= TICK;
       }
     } else {
-      accumulator = 0;
+      leftover = 0;
     }
-    renderer.draw(world.state, screen, record);
+    renderer.paint(world.state, view, record);
   }
 
-  // Leaving the tab pauses a running game rather than letting the timer run unseen.
+  // Leaving the tab pauses a running game rather than letting the clock run unseen.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      announce('Paused.');
+    if (document.hidden && view === VIEW_FIGHT) {
+      view = VIEW_PAUSED;
+      say('Paused.');
     }
   });
 
-  announce('Ember Clash. Press Enter or click to start.');
-  requestAnimationFrame(frame);
+  say('Ember Clash. Press Enter or click to start.');
+  requestAnimationFrame(loop);
 }
 
-if (shot) runShot(shot);
-else runGame();
+if (shot) showShot(shot);
+else playGame();

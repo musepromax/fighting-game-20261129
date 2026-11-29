@@ -1,86 +1,86 @@
-// Ember Clash — tuning, fighters and colours in one place.
-// The arena is a fixed 1280x720 logical space; the renderer scales it to the
-// window, so no number here depends on the screen size.
+// Ember Clash — every tuning number and colour lives here.
+// The arena is a fixed 1280x720 logical space; the painter scales it to fit the
+// window, so nothing below depends on the screen size.
 
-export const FIELD = { width: 1280, height: 720, groundY: 612 };
+export const ARENA = { width: 1280, height: 720, floorY: 612 };
 
-/** Fixed simulation step: 60 updates a second, whatever the display rate. */
-export const STEP = 1 / 60;
+/** One simulation tick: 60 ticks a second, whatever the display rate. */
+export const TICK = 1 / 60;
 
 /** Seconds in a round; the healthier fighter wins when the clock runs out. */
-export const ROUND_SECONDS = 60;
+export const ROUND_TIME = 60;
 /** First to this many round wins takes the match. */
-export const ROUNDS_TO_WIN = 2;
+export const ROUNDS_NEEDED = 2;
 
-export const FIGHTER = {
-  width: 64,
-  height: 148,
-  crouchHeight: 96,
-  walkSpeed: 320,
-  jumpSpeed: 1020,
-  gravity: 2800,
-  maxHealth: 100,
-  maxMeter: 100,
-  specialCost: 50,
-  // Punch: fast jab, short reach. Kick: slower, longer reach, heavier hit.
-  punch: { startup: 4, active: 4, recover: 9, range: 92, damage: 6, hitstun: 10, meter: 8, knock: 90 },
-  kick: { startup: 8, active: 5, recover: 15, range: 128, damage: 10, hitstun: 16, meter: 12, knock: 190 },
-  // Special: a projectile that leaves after the startup frames.
-  special: { startup: 12, recover: 20, damage: 12, hitstun: 14, meter: 0, knock: 140 },
-  projectileSpeed: 560,
-  blockChip: 1,
-  hitFlash: 0.12,
+export const BODY = {
+  w: 64,
+  h: 148,
+  crouchH: 96,
+  walk: 320,
+  jumpV: 1020,
+  grav: 2800,
+  maxHp: 100,
+  maxEnergy: 100,
+  specialPrice: 50,
+  // Jab: quick, short reach. Boot: slower, longer reach, heavier hit.
+  punch: { windup: 4, active: 4, recover: 9, reach: 92, dmg: 6, stun: 10, gain: 8, push: 90 },
+  kick: { windup: 8, active: 5, recover: 15, reach: 128, dmg: 10, stun: 16, gain: 12, push: 190 },
+  // Special: a fireball or wave. It leaves once the windup frames pass.
+  special: { windup: 12, recover: 20, dmg: 12, stun: 14, gain: 0, push: 140 },
+  shotSpeed: 560,
+  chip: 1,
+  flashTime: 0.12,
 };
 
-/** The two fighters: name, colours and the special each one throws. */
-export const FIGHTERS = [
+/** The two combatants: name, colours and the special each one throws. */
+export const CAST = [
   {
     id: 'ember',
     name: 'EMBER',
     title: 'the Ember Fox',
-    body: '#e8641f',
+    coat: '#e8641f',
     belly: '#ffb37a',
-    dark: '#8f2f08',
-    accent: '#ffd23e',
-    glow: '#ff7a2f',
-    specialName: 'Foxfire',
-    specialColor: '#ff9a3d',
+    shade: '#8f2f08',
+    trim: '#ffd23e',
+    aura: '#ff7a2f',
+    special: 'Foxfire',
+    shotColor: '#ff9a3d',
   },
   {
     id: 'tide',
     name: 'TIDE',
     title: 'the Tide Serpent',
-    body: '#1f8fe8',
+    coat: '#1f8fe8',
     belly: '#9fd8ff',
-    dark: '#0a4d8f',
-    accent: '#5cf2e0',
-    glow: '#3fb8ff',
-    specialName: 'Riptide',
-    specialColor: '#4fc3ff',
+    shade: '#0a4d8f',
+    trim: '#5cf2e0',
+    aura: '#3fb8ff',
+    special: 'Riptide',
+    shotColor: '#4fc3ff',
   },
 ];
 
-export const PALETTE = {
-  skyTop: '#2b1055',
-  skyMid: '#7b2d5e',
-  skyLow: '#e8641f',
+export const COLORS = {
+  skyA: '#2b1055',
+  skyB: '#7b2d5e',
+  skyC: '#e8641f',
   sun: '#ffd23e',
-  sunGlow: 'rgba(255, 210, 62, 0.35)',
+  sunHalo: 'rgba(255, 210, 62, 0.35)',
   sea: '#1c3d5a',
-  seaLight: '#2e6b8f',
-  bridge: '#4a3b2f',
-  bridgeTop: '#6b543d',
-  bridgeEdge: '#2e241b',
-  torch: '#ff9a3d',
-  panel: 'rgba(12, 10, 24, 0.72)',
-  text: '#f5efe4',
-  muted: '#b8a894',
+  seaLine: '#2e6b8f',
+  stone: '#4a3b2f',
+  stoneTop: '#6b543d',
+  stoneEdge: '#2e241b',
+  flame: '#ff9a3d',
+  shade: 'rgba(12, 10, 24, 0.72)',
+  ink: '#f5efe4',
+  dim: '#b8a894',
   gold: '#ffd23e',
-  p1: '#ff7a2f',
-  p2: '#3fb8ff',
+  ember: '#ff7a2f',
+  tide: '#3fb8ff',
 };
 
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
+export const TYPEFACE = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 
-/** Where the match record lives between visits (this browser only). */
-export const RECORD_KEY = 'ember-clash.record';
+/** Where the win record lives between visits (this browser only). */
+export const SAVE_KEY = 'ember-clash.record';

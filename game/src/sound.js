@@ -2,11 +2,11 @@
 // Web Audio API. Everything is guarded, so a browser without audio (or a headless
 // screenshot run) plays the game silently instead of crashing.
 
-export function createSound() {
+export function newSound() {
   let ctx = null;
   let muted = false;
 
-  function ensure() {
+  function audio() {
     if (ctx) return ctx;
     try {
       const AC = window.AudioContext ?? window.webkitAudioContext;
@@ -18,9 +18,9 @@ export function createSound() {
     return ctx;
   }
 
-  function tone(freq, dur, type, gain, slideTo) {
+  function beep(freq, dur, type, gain, slideTo) {
     if (muted) return;
-    const ac = ensure();
+    const ac = audio();
     if (!ac) return;
     try {
       if (ac.state === 'suspended') void ac.resume();
@@ -41,13 +41,13 @@ export function createSound() {
   }
 
   return {
-    punch() { tone(180, 0.08, 'square', 0.12, 90); },
-    kick() { tone(120, 0.12, 'square', 0.16, 55); },
-    block() { tone(320, 0.05, 'triangle', 0.08, 260); },
-    jump() { tone(280, 0.12, 'sine', 0.08, 560); },
-    special() { tone(420, 0.3, 'sawtooth', 0.1, 1200); },
-    ko() { tone(220, 0.7, 'sawtooth', 0.16, 40); },
-    round() { tone(520, 0.15, 'sine', 0.1, 780); },
+    punch() { beep(180, 0.08, 'square', 0.12, 90); },
+    kick() { beep(120, 0.12, 'square', 0.16, 55); },
+    block() { beep(320, 0.05, 'triangle', 0.08, 260); },
+    jump() { beep(280, 0.12, 'sine', 0.08, 560); },
+    special() { beep(420, 0.3, 'sawtooth', 0.1, 1200); },
+    ko() { beep(220, 0.7, 'sawtooth', 0.16, 40); },
+    round() { beep(520, 0.15, 'sine', 0.1, 780); },
     toggleMute() {
       muted = !muted;
       return muted;
