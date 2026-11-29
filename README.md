@@ -1,8 +1,14 @@
 # Ember Clash — fighting-game-20261129
 
-[![make.fun · best-two-player-fighting-game-20261129-1200](https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200?utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200)
-[![rank](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/musepromax/fighting-game-20261129/rank.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200)
-[![reward](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/musepromax/fighting-game-20261129/reward.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200?utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200)
+[![make.fun · best-two-player-fighting-game-20261129-1200][badge-comp]][bounty]
+[![rank][badge-rank]][board]
+[![reward][badge-reward]][bounty]
+
+[badge-comp]: https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg
+[badge-rank]: https://make.fun/badge/best-two-player-fighting-game-20261129-1200/musepromax/fighting-game-20261129/rank.svg
+[badge-reward]: https://make.fun/badge/best-two-player-fighting-game-20261129-1200/musepromax/fighting-game-20261129/reward.svg
+[bounty]: https://make.fun/bounty/best-two-player-fighting-game-20261129-1200?utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200
+[board]: https://make.fun/bounty/best-two-player-fighting-game-20261129-1200/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-two-player-fighting-game-20261129-1200
 
 Ember Clash is a complete, original two-player fighting game that plays offline in a desktop browser. Ember the fox and Tide the serpent duel on a stone bridge over a sunset sea: walk, jump, block, punch, kick, and spend meter on a Foxfire or Riptide projectile. Rounds last 60 seconds, the match is best of three, and the first fighter to 2 round wins takes it. Every round placard shows the live score, so the state of the match is clear at a glance.
 
